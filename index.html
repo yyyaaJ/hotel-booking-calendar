@@ -614,6 +614,8 @@
     padding: 28px;
     width: 100%;
     max-width: 480px;
+    max-height: 94dvh;
+    overflow-y: auto;
   }
   .config-box h2 {
     font-size: 18px;
@@ -698,6 +700,13 @@
       <input type="text" id="cfg_databaseURL" placeholder="https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app">
     </div>
     <button class="config-save" onclick="saveConfig()">บันทึกและเชื่อมต่อ</button>
+    <div id="authPanel" style="display:none;margin-top:18px;padding-top:16px;border-top:1px solid var(--border)">
+      <h2 style="font-size:15px;margin-bottom:10px">เข้าสู่ระบบพนักงาน</h2>
+      <div class="form-group"><label>อีเมล</label><input type="email" id="authEmail" autocomplete="username" placeholder="staff@example.com"></div>
+      <div class="form-group"><label>รหัสผ่าน</label><input type="password" id="authPassword" autocomplete="current-password" placeholder="รหัสผ่าน Firebase"></div>
+      <button class="config-save" onclick="signIn()">เข้าสู่ระบบ</button>
+      <p class="config-note">สร้างบัญชีพนักงานใน Firebase Console ก่อนใช้งาน ระบบนี้ไม่เปิดสมัครสมาชิกเอง</p>
+    </div>
     <p class="config-note">
       ⚠️ ต้องเปิดใช้ <strong>Realtime Database</strong> ใน Firebase Console<br>
       🔒 <strong style="color:var(--red)">อย่าตั้ง Rules แบบเปิด public</strong> (<code>".read": true, ".write": true</code>) บนข้อมูลจริง เพราะข้อมูลลูกค้า (ชื่อ/เบอร์โทร) จะถูกอ่านหรือลบได้โดยทุกคน — แนะนำให้เปิด Authentication แล้วจำกัดสิทธิ์<br>
@@ -729,6 +738,7 @@
   <button class="nav-btn" onclick="openExportModal()" title="Export Excel (รวม Agoda แยกด้านล่าง)" style="font-size:13px;font-weight:600;color:var(--green)">📊 Excel</button>
   <button class="nav-btn" onclick="openHolidayModal()" title="จัดการวันหยุดนักขัตฤกษ์" style="font-size:13px;font-weight:600;color:var(--red)">📅 วันหยุด</button>
   <button class="nav-btn" onclick="openConfig()" title="ตั้งค่า Firebase" style="font-size:16px">⚙️</button>
+  <button class="nav-btn" id="signOutButton" onclick="signOutUser()" style="display:none">ออกจากระบบ</button>
 </div>
 
 <!-- Status Bar -->
@@ -922,6 +932,7 @@
 <!-- Firebase SDK -->
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getDatabase, ref, set, remove, onValue, push
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
@@ -1012,6 +1023,9 @@ const AGODA_COLOR = '#ff7b00';
 // STATE
 // ──────────────────────────────────────────────
 let db = null;
+let auth = null;
+let firebaseApp = null;
+let currentUser = null;
 let bookings = {}; // id -> booking obj
 let holidays = {}; // 'YYYY-MM-DD' -> ชื่อวันหยุด
 let currentYear, currentMonth;
@@ -1042,11 +1056,15 @@ window.saveConfig = function() {
     showToast('⚠️ กรุณากรอก API Key, Project ID และ Database URL');
     return;
   }
+  const previous = loadConfig();
+  const changed = previous && JSON.stringify(previous) !== JSON.stringify(cfg);
   localStorage.setItem('fb_config', JSON.stringify(cfg));
-  document.getElementById('configScreen').style.display = 'none';
+  // Changing Firebase projects requires a fresh SDK app and auth session.
+  if (changed && firebaseApp) { location.reload(); return; }
   initFirebase(cfg);
 };
 window.openConfig = function() {
+  if (currentUser) { showToast('ออกจากระบบก่อนเปลี่ยน Firebase Config'); return; }
   const cfg = loadConfig() || {};
   ['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId','databaseURL']
     .forEach(k => { const el = document.getElementById('cfg_'+k); if(el) el.value = cfg[k]||''; });
@@ -1059,16 +1077,51 @@ window.openConfig = function() {
 function initFirebase(cfg) {
   document.getElementById('loadingOverlay').style.display = 'flex';
   try {
-    const app = initializeApp(cfg, 'hotel-' + Date.now());
-    db = getDatabase(app);
-    subscribeBookings();
-    subscribeHolidays();
+    // Reuse the existing app when settings are saved again; Firebase app names must be unique.
+    firebaseApp = firebaseApp || initializeApp(cfg);
+    auth = getAuth(firebaseApp);
+    db = getDatabase(firebaseApp);
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      const signedIn = Boolean(user);
+      document.getElementById('configScreen').style.display = signedIn ? 'none' : 'flex';
+      document.getElementById('authPanel').style.display = signedIn ? 'none' : 'block';
+      document.getElementById('signOutButton').style.display = signedIn ? '' : 'none';
+      document.getElementById('loadingOverlay').style.display = 'none';
+      if (signedIn) {
+        subscribeBookings();
+        subscribeHolidays();
+      } else {
+        if (unsubscribe) unsubscribe();
+        if (unsubHolidays) unsubHolidays();
+        unsubscribe = unsubHolidays = null;
+        bookings = {}; holidays = {};
+      }
+    });
   } catch(e) {
     document.getElementById('loadingOverlay').style.display = 'none';
     showToast('❌ Firebase error: ' + e.message);
     openConfig();
   }
 }
+
+// Firebase Authentication gates all calendar data listeners and writes.
+window.signIn = async function() {
+  if (!auth) { showToast('กรุณาบันทึก Firebase Config ก่อน'); return; }
+  const email = document.getElementById('authEmail').value.trim();
+  const password = document.getElementById('authPassword').value;
+  if (!email || !password) { showToast('กรุณากรอกอีเมลและรหัสผ่าน'); return; }
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+    document.getElementById('authPassword').value = '';
+  } catch (error) {
+    showToast('เข้าสู่ระบบไม่สำเร็จ: ' + error.message);
+  }
+};
+
+window.signOutUser = async function() {
+  if (auth) await signOut(auth);
+};
 
 function subscribeBookings() {
   const bookingsRef = ref(db, 'bookings');
@@ -1210,6 +1263,8 @@ function renderCalendar() {
   const roomBookings = {}; // roomNum -> [booking]
   ROOMS.forEach(r => { roomBookings[r.num] = []; });
   Object.entries(bookings).forEach(([id, b]) => {
+    // Agoda cancellations remain in Firebase as an audit trail, but do not occupy a calendar cell.
+    if (b.status === 'cancelled') return;
     if (roomBookings[b.room] !== undefined) {
       roomBookings[b.room].push({ ...b, id });
     }
@@ -1548,6 +1603,7 @@ window.saveBooking = function() {
   // Check overlap (skip self)
   const overlap = Object.entries(bookings).some(([id, b]) => {
     if (id === editingId) return false;
+    if (b.status === 'cancelled') return false;
     if (b.room !== room) return false;
     return b.checkin < checkout && b.checkout > checkin;
   });
@@ -1683,7 +1739,7 @@ window.exportExcel = function() {
 
   // กรองตามช่วง check-in [from, to] — รวมทั้งหมด แล้วแยก Agoda ไว้ด้านล่าง (คนละราคากัน)
   const inRange = Object.values(bookings)
-    .filter(b => b.checkin >= from && b.checkin <= to);
+    .filter(b => b.status !== 'cancelled' && b.checkin >= from && b.checkin <= to);
 
   if (!inRange.length) {
     showToast('ไม่มีข้อมูลในช่วงที่เลือก');
@@ -1768,7 +1824,7 @@ window.showToast = function(msg) {
 
   const cfg = loadConfig();
   if (cfg && cfg.apiKey && cfg.databaseURL) {
-    document.getElementById('configScreen').style.display = 'none';
+    document.getElementById('authPanel').style.display = 'block';
     initFirebase(cfg);
   }
   // else config screen stays visible
