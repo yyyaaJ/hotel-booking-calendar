@@ -169,6 +169,18 @@
   }
   .sync-dot.online { background: var(--green); }
   .sync-dot.syncing { background: var(--orange); animation: pulse .6s infinite; }
+  .review-btn {
+    display: none;
+    background: rgba(255,123,0,.14);
+    border: 1px solid rgba(255,123,0,.5);
+    color: var(--orange);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font: 600 11px 'Sarabun', sans-serif;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .review-btn:hover { background: rgba(255,123,0,.24); }
 
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
 
@@ -754,6 +766,7 @@
   <div class="legend"><div class="legend-dot" style="background:#3ef99e"></div> โอนเต็มจำนวน</div>
   <div class="legend"><div class="legend-dot" style="background:#ff7b00"></div> Agoda</div>
   <div class="legend"><div class="legend-dot" style="background:#fccd3d"></div> เข้าพักแล้ว</div>
+  <button class="review-btn" id="agodaReviewButton" onclick="showAgodaReview()"></button>
   <div class="sync-dot" id="syncDot" title="สถานะการเชื่อมต่อ"></div>
 </div>
 
@@ -1102,6 +1115,7 @@ function initFirebase(cfg) {
         if (unsubHolidays) unsubHolidays();
         unsubscribe = unsubHolidays = null;
         bookings = {}; holidays = {};
+        updateAgodaReviewButton();
       }
     });
   } catch(e) {
@@ -1139,6 +1153,7 @@ function subscribeBookings() {
 
   unsubscribe = onValue(bookingsRef, (snapshot) => {
     bookings = snapshot.val() || {};
+    updateAgodaReviewButton();
     document.getElementById('loadingOverlay').style.display = 'none';
     syncDot.className = 'sync-dot online';
     renderCalendar();
@@ -1168,6 +1183,50 @@ window.openHolidayModal = function() {
   document.getElementById('hol_name').value = '';
   renderHolidayList();
   document.getElementById('holidayOverlay').classList.add('show');
+};
+
+// Agoda reservations without an assignable room need staff attention before they appear on the grid.
+function getAgodaReviewBookings() {
+  return Object.entries(bookings).filter(([, booking]) =>
+    booking.source === 'agoda_email' && booking.status === 'pending_review');
+}
+
+function updateAgodaReviewButton() {
+  const button = document.getElementById('agodaReviewButton');
+  if (!button) return;
+  const count = getAgodaReviewBookings().length;
+  button.textContent = `Agoda ต้องตรวจสอบ ${count}`;
+  button.style.display = count ? 'inline-flex' : 'none';
+}
+
+window.showAgodaReview = function() {
+  const items = getAgodaReviewBookings();
+  const panel = document.getElementById('searchResults');
+  const title = document.getElementById('searchTitle');
+  const list = document.getElementById('searchList');
+  title.textContent = `Agoda ที่ต้องตรวจสอบ ${items.length} รายการ`;
+  list.innerHTML = items.length ? items.map(([id, booking]) => {
+    const roomLabel = booking.room ? `ห้องเดิม ${booking.room}` : 'ยังไม่มีห้องว่าง';
+    const requested = booking.pendingChange || booking;
+    return `<div class="search-item" onclick="openAgodaReview('${escapeHtml(id)}')">
+      <div class="si-name">${escapeHtml(booking.name || 'Agoda guest')} — ${escapeHtml(roomLabel)}</div>
+      <div class="si-detail">${escapeHtml(requested.checkin || '')} → ${escapeHtml(requested.checkout || '')} · ${escapeHtml(requested.type || booking.type || '')}<br>Booking ID: ${escapeHtml(booking.externalBookingId || '')} · กดเพื่อจัดห้อง/ตรวจวันเข้าพัก</div>
+    </div>`;
+  }).join('') : '<p style="color:var(--text3);font-size:13px">ไม่มีรายการรอตรวจสอบ</p>';
+  panel.classList.add('show');
+};
+
+window.openAgodaReview = function(id) {
+  const booking = bookings[id];
+  if (!booking) return;
+  closeSearchPanel();
+  openEditModal({ stopPropagation: () => {} }, id);
+  // A failed Agoda modification keeps the old confirmed dates and stores the requested dates separately.
+  if (booking.pendingChange) {
+    document.getElementById('f_checkin').value = booking.pendingChange.checkin;
+    document.getElementById('f_checkout').value = booking.pendingChange.checkout;
+    calcTotal();
+  }
 };
 
 window.closeHolidayModal = function() {
@@ -1630,10 +1689,20 @@ window.saveBooking = function() {
     return;
   }
 
-  const data = { room, checkin, checkout, name, phone, guests,
+  const previousBooking = editingId ? bookings[editingId] : null;
+  const data = { room, type, checkin, checkout, name, phone, guests,
     price, roomTotal, peakNights, weekdayNights, nights, priceMode: mode,
     extrabed, totalPrice, deposit, depositMethod, isAgoda, note,
-    color: isAgoda ? AGODA_COLOR : selectedColor, updatedAt: Date.now() };
+    color: isAgoda ? AGODA_COLOR : selectedColor, updatedAt: Date.now(),
+    // Preserve worker identity and event ordering so later Agoda changes/cancellations still match.
+    ...(previousBooking?.source === 'agoda_email' ? {
+      source: previousBooking.source,
+      externalBookingId: previousBooking.externalBookingId,
+      version: previousBooking.version || 0,
+      lastEmailAt: previousBooking.lastEmailAt || 0,
+      lastContentHash: previousBooking.lastContentHash || '',
+      status: previousBooking.status === 'pending_review' ? 'confirmed' : previousBooking.status,
+    } : {}) };
 
   const syncDot = document.getElementById('syncDot');
   syncDot.className = 'sync-dot syncing';
