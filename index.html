@@ -1235,10 +1235,16 @@ function isAgodaBooking(b) {
 // ──────────────────────────────────────────────
 function renderCalendar() {
   const today = new Date();
-  const cellW = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cell-w')) || 42;
   const totalDays = daysInMonth(currentYear, currentMonth);
   const head = document.getElementById('calHead');
   const body = document.getElementById('calBody');
+  const calendarScroll = document.getElementById('calendarScroll');
+
+  // Spread dates across the viewport on wide screens; preserve a readable 42px minimum on phones.
+  const roomWidth = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--room-w')) || 110;
+  const minCellWidth = 42;
+  const cellW = Math.max(minCellWidth, (calendarScroll.clientWidth - roomWidth) / totalDays);
+  document.documentElement.style.setProperty('--cell-w', `${cellW}px`);
 
   // Build days array
   const days = [];
@@ -1335,6 +1341,12 @@ function renderCalendar() {
   body.innerHTML = bodyHtml;
   document.getElementById('monthLabel').textContent = `${MONTH_TH[currentMonth]} ${currentYear + 543}`;
 }
+
+// Recalculate date widths if the browser window or device orientation changes.
+window.addEventListener('resize', () => {
+  clearTimeout(window.calendarResizeTimer);
+  window.calendarResizeTimer = setTimeout(renderCalendar, 100);
+});
 
 // ──────────────────────────────────────────────
 // NAVIGATION
