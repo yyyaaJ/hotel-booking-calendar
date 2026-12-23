@@ -79,3 +79,23 @@ test('หลายห้อง', () => {
   const r = applyEvent(null, ev({ type: 'Deluxe Room', roomCount: 2 }));
   assert.deepEqual(Object.values(r.bookings).map((b) => b.room), ['404', '405']);
 });
+
+test('one-room inventory rejects overlap with numeric room values and invalid legacy dates', () => {
+  const overlapping = {
+    manual_1: { room: 101, type: 'Pool View', checkin: '2026-12-24', checkout: '2026-12-26', status: 'confirmed' },
+  };
+  const blocked = applyEvent(overlapping, ev({
+    externalBookingId: '987654321', type: 'Pool View', checkin: '2026-12-25', checkout: '2026-12-27',
+  }));
+  assert.equal(blocked.result.outcome, 'pending_review');
+  assert.equal(blocked.bookings.agoda_987654321.room, '');
+
+  const legacy = {
+    manual_2: { room: 'Room 101', type: 'Pool View', checkin: '24/12/2026', checkout: '26/12/2026', status: 'confirmed' },
+  };
+  const uncertain = applyEvent(legacy, ev({
+    externalBookingId: '987654322', type: 'Pool View', checkin: '2026-12-25', checkout: '2026-12-27',
+  }));
+  assert.equal(uncertain.result.outcome, 'pending_review');
+  assert.equal(uncertain.bookings.agoda_987654322.room, '');
+});

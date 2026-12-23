@@ -797,6 +797,13 @@
       <button class="modal-close" onclick="closeModal()">✕</button>
     </div>
 
+    <div class="form-row full" id="agodaBookingIdRow">
+      <div class="form-group">
+        <label>Agoda Booking ID (optional; enter for existing Agoda bookings)</label>
+        <input type="text" id="f_agodaBookingId" placeholder="e.g. 2079401069" style="font-family:monospace">
+      </div>
+    </div>
+
     <div class="form-row">
       <div class="form-group">
         <label>ห้อง *</label>
@@ -1100,6 +1107,10 @@ function initFirebase(cfg) {
     firebaseApp = firebaseApp || initializeApp(cfg);
     auth = getAuth(firebaseApp);
     db = getDatabase(firebaseApp);
+    const databaseHost = new URL(cfg.databaseURL).host;
+    const syncDot = document.getElementById('syncDot');
+    syncDot.title = `Firebase database: ${databaseHost}`;
+    syncDot.setAttribute('aria-label', `Firebase database ${databaseHost}`);
     onAuthStateChanged(auth, (user) => {
       currentUser = user;
       const signedIn = Boolean(user);
@@ -1288,6 +1299,29 @@ function escapeHtml(s) {
 function isAgodaBooking(b) {
   return !!b && (b.isAgoda === true || String(b.color || '').toLowerCase() === AGODA_COLOR);
 }
+function getAgodaBookingId(booking, databaseKey = '') {
+  const externalId = String(booking?.externalBookingId || '').trim();
+  if (externalId) return externalId;
+  // Older worker records kept the Agoda number in their stable Firebase key.
+  if (isAgodaBooking(booking)) {
+    const match = String(databaseKey).match(/^agoda_(\d+)(?:_\d+)?$/);
+    if (match) return match[1];
+  }
+  return '';
+}
+function normalizeRoomNumber(value) {
+  return String(value == null ? '' : value).trim().replace(/^(?:room|ห้อง)\s*/i, '').trim();
+}
+function hasValidBookingDates(booking) {
+  const checkin = String(booking?.checkin || '');
+  const checkout = String(booking?.checkout || '');
+  const isIsoDate = value => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  return isIsoDate(checkin) && isIsoDate(checkout) && checkin < checkout;
+}
 
 // ──────────────────────────────────────────────
 // CALENDAR RENDER
@@ -1380,7 +1414,9 @@ function renderCalendar() {
           const color = /^#[0-9a-fA-F]{3,8}$/.test(b.color || '') ? b.color : room.color;
           const name = escapeHtml((b.name || '').substring(0, 14));
           const priceLabel = isAgodaBooking(b) ? 'Agoda' : (b.totalPrice ? Number(b.totalPrice).toLocaleString()+' บาท' : '-');
-          const titleText = escapeHtml(`${b.name||''} | ${b.checkin}→${b.checkout} | ${b.phone||''} | ราคา: ${priceLabel}`);
+          const bookingId = getAgodaBookingId(b, b.id);
+          const bookingIdLabel = bookingId ? ` | Agoda Booking ID: ${bookingId}` : '';
+          const titleText = escapeHtml(`${b.name||''} | ${b.checkin}→${b.checkout} | ${b.phone||''} | ราคา: ${priceLabel}${bookingIdLabel}`);
           cellContent += `<div class="booking-bar" data-id="${escapeHtml(b.id)}"
             style="left:2px;width:${barW}px;background:${color};top:${4 + barIndex * 20}px"
             onclick="openEditModal(event,'${b.id}')"
@@ -1448,6 +1484,9 @@ window.openAddModal = function(roomNum, iso) {
   editingId = null;
   document.getElementById('modalTitle').textContent = 'เพิ่มการจอง';
   document.getElementById('btnDelete').style.display = 'none';
+  document.getElementById('agodaBookingIdRow').style.display = '';
+  document.getElementById('f_agodaBookingId').value = '';
+  document.getElementById('f_agodaBookingId').readOnly = false;
 
   // Populate room select
   populateRoomSelect(roomNum);
@@ -1486,6 +1525,12 @@ window.openEditModal = function(e, id) {
   editingId = id;
   document.getElementById('modalTitle').textContent = 'แก้ไขการจอง';
   document.getElementById('btnDelete').style.display = 'block';
+  const agodaId = getAgodaBookingId(b, id);
+  const idField = document.getElementById('f_agodaBookingId');
+  document.getElementById('agodaBookingIdRow').style.display = '';
+  idField.value = agodaId;
+  idField.readOnly = b.source === 'agoda_email';
+  idField.placeholder = b.source === 'agoda_email' && !agodaId ? 'ไม่พบ Booking ID' : 'e.g. 2079401069';
 
   populateRoomSelect(b.room);
   document.getElementById('f_checkin').value = b.checkin;
@@ -1681,7 +1726,9 @@ window.saveBooking = function() {
   const overlap = Object.entries(bookings).some(([id, b]) => {
     if (id === editingId) return false;
     if (b.status === 'cancelled') return false;
-    if (b.room !== room) return false;
+    if (normalizeRoomNumber(b.room) !== normalizeRoomNumber(room)) return false;
+    // Treat an existing same-room booking with invalid dates as occupied; it needs manual review.
+    if (!hasValidBookingDates(b)) return true;
     return b.checkin < checkout && b.checkout > checkin;
   });
   if (overlap) {
@@ -1690,6 +1737,10 @@ window.saveBooking = function() {
   }
 
   const previousBooking = editingId ? bookings[editingId] : null;
+  const previousAgodaId = previousBooking?.source === 'agoda_email'
+    ? getAgodaBookingId(previousBooking, editingId) : '';
+  const enteredAgodaId = document.getElementById('f_agodaBookingId').value.trim();
+  const externalBookingId = previousBooking?.source === 'agoda_email' ? previousAgodaId : enteredAgodaId;
   const data = { room, type, checkin, checkout, name, phone, guests,
     price, roomTotal, peakNights, weekdayNights, nights, priceMode: mode,
     extrabed, totalPrice, deposit, depositMethod, isAgoda, note,
@@ -1697,12 +1748,12 @@ window.saveBooking = function() {
     // Preserve worker identity and event ordering so later Agoda changes/cancellations still match.
     ...(previousBooking?.source === 'agoda_email' ? {
       source: previousBooking.source,
-      externalBookingId: previousBooking.externalBookingId,
+      ...(previousAgodaId ? { externalBookingId: previousAgodaId } : {}),
       version: previousBooking.version || 0,
       lastEmailAt: previousBooking.lastEmailAt || 0,
       lastContentHash: previousBooking.lastContentHash || '',
       status: previousBooking.status === 'pending_review' ? 'confirmed' : previousBooking.status,
-    } : {}) };
+    } : (externalBookingId ? { externalBookingId } : {})) };
 
   const syncDot = document.getElementById('syncDot');
   syncDot.className = 'sync-dot syncing';
@@ -1763,7 +1814,7 @@ function runSearch(q) {
     : results.map(([id,b]) => `
       <div class="search-item" onclick="searchJump('${escapeHtml(id)}')">
         <div class="si-name">${escapeHtml(b.name||'')} — ห้อง ${escapeHtml(b.room||'')}</div>
-        <div class="si-detail">${escapeHtml(b.checkin||'')} → ${escapeHtml(b.checkout||'')} ${b.phone?'| 📞'+escapeHtml(b.phone):''} ${isAgodaBooking(b)?'| Agoda':(b.totalPrice?'| ฿'+Number(b.totalPrice).toLocaleString():'')}${b.note?'<br>📝 '+escapeHtml(b.note.substring(0,60)):''}</div>
+        <div class="si-detail">${escapeHtml(b.checkin||'')} → ${escapeHtml(b.checkout||'')} ${b.phone?'| 📞'+escapeHtml(b.phone):''} ${isAgodaBooking(b)?'| Agoda':''}${getAgodaBookingId(b,id)?' | Booking ID: '+escapeHtml(getAgodaBookingId(b,id)):''}${!isAgodaBooking(b)&&!getAgodaBookingId(b,id)&&b.totalPrice?'| ฿'+Number(b.totalPrice).toLocaleString():''}${b.note?'<br>📝 '+escapeHtml(b.note.substring(0,60)):''}</div>
       </div>`).join('');
 
   panel.classList.add('show');

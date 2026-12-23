@@ -132,6 +132,8 @@ async function main() {
     return;
   }
 
+  const databaseHost = new URL(env.FIREBASE_DATABASE_URL).host;
+  console.info(`Firebase database host: ${databaseHost}`);
   initializeApp({
     credential: cert(JSON.parse(await readFile(env.FIREBASE_SERVICE_ACCOUNT, 'utf8'))),
     databaseURL: env.FIREBASE_DATABASE_URL,

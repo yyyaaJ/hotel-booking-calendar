@@ -1,12 +1,33 @@
 // ตรรกะล้วน ๆ (ไม่แตะ Firebase) เพื่อให้ทดสอบได้และรันซ้ำใน transaction ได้ปลอดภัย
 import { ROOMS, RATES, AGODA_COLOR } from './config.js';
 
-/** ช่วง [checkin, checkout) ทับกันหรือไม่ */
-export const overlaps = (a, b) => a.checkin < b.checkout && a.checkout > b.checkin;
+const normalizeRoomNumber = (value) => String(value ?? '').trim().replace(/^(?:room|ห้อง)\s*/i, '').trim();
+const isIsoDate = (value) => {
+  const dateText = String(value ?? '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return false;
+  const date = new Date(`${dateText}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === dateText;
+};
+const hasValidStay = (stay) => isIsoDate(stay?.checkin) && isIsoDate(stay?.checkout)
+  && stay.checkin < stay.checkout;
+
+/** ช่วง [checkin, checkout) ทับกันหรือไม่; วันไม่ถูกต้องจะไม่ถือว่าทับโดยตรง */
+export const overlaps = (a, b) => hasValidStay(a) && hasValidStay(b)
+  && a.checkin < b.checkout && a.checkout > b.checkin;
 
 export function findRoom(bookings, type, stay, { closed = {}, ignoreIds = [], preferred } = {}) {
-  const free = (room) => !closed[room] && !Object.entries(bookings).some(([id, b]) =>
-    !ignoreIds.includes(id) && b.status !== 'cancelled' && String(b.room) === room && overlaps(stay, b));
+  const free = (room) => {
+    const roomKey = normalizeRoomNumber(room);
+    const isClosed = Object.entries(closed).some(([closedRoom, value]) =>
+      Boolean(value) && normalizeRoomNumber(closedRoom) === roomKey);
+    if (isClosed || !hasValidStay(stay)) return false;
+    return !Object.entries(bookings).some(([id, booking]) => {
+      if (ignoreIds.includes(id) || String(booking.status).toLowerCase() === 'cancelled') return false;
+      if (normalizeRoomNumber(booking.room) !== roomKey) return false;
+      // A same-room record with malformed dates is conservatively treated as occupied.
+      return !hasValidStay(booking) || overlaps(stay, booking);
+    });
+  };
   const candidates = ROOMS[type] ?? [];
   if (preferred && free(preferred)) return preferred; // พยายามใช้ห้องเดิม
   return candidates.find(free) ?? '';
@@ -27,8 +48,11 @@ export function calcTotal(type, checkin, checkout, holidays = {}) {
  */
 export function applyEvent(current, event, { holidays = {}, closed = {}, now = Date.now() } = {}) {
   const bookings = structuredClone(current ?? {});
-  const { action, externalBookingId: ext, eventAt } = event;
-  const mine = Object.keys(bookings).filter((id) => String(bookings[id].externalBookingId) === ext).sort();
+  const { action, externalBookingId, eventAt } = event;
+  const ext = String(externalBookingId ?? '').trim();
+  if (!ext) throw new Error('Agoda booking ID is required');
+  const mine = Object.keys(bookings).filter((id) =>
+    String(bookings[id].externalBookingId ?? '').trim() === String(ext ?? '').trim()).sort();
   const bookingId = mine[0] ?? `agoda_${ext}`; // ID คงที่ = อีเมลซ้ำไม่มีทางสร้างรายการใหม่
   const done = (outcome, changed = true) => ({
     bookings: changed ? bookings : current,
