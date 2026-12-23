@@ -1,0 +1,19 @@
+name: Agoda scheduler heartbeat
+
+on:
+  schedule:
+    - cron: '2,32 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Report trigger and UTC time
+        run: |
+          echo "event=${GITHUB_EVENT_NAME}"
+          echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
