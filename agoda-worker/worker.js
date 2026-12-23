@@ -105,6 +105,7 @@ async function runOnce(db) {
     // ดูย้อนหลังทุกฉบับ (อ่านแล้วก็ดู) เพราะ email_logs กันการทำซ้ำให้อยู่แล้ว
     const since = new Date(Date.now() - Number(env.LOOKBACK_DAYS || 7) * 864e5);
     const uids = await client.search({ since, from: 'agoda.com' }, { uid: true });
+    console.info(`Mailbox scan complete: ${uids?.length ?? 0} Agoda email(s) found in ${env.IMAP_MAILBOX || 'INBOX'}.`);
     if (uids?.length) {
       for await (const msg of client.fetch(uids, { source: true }, { uid: true })) sources.push(msg.source);
     }

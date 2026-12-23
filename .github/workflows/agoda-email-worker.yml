@@ -2,7 +2,8 @@ name: Agoda booking sync
 
 on:
   schedule:
-    - cron: '2,32 * * * *'
+    # Run every five minutes, offset from the top of the hour to reduce queue contention.
+    - cron: '2-59/5 * * * *'
   workflow_dispatch:
 
 permissions:
