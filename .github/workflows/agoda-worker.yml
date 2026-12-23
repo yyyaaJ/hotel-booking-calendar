@@ -1,0 +1,84 @@
+name: Agoda booking sync
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agoda-booking-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      # Skip scheduled runs safely until the repository secrets are configured.
+      - name: Check required secrets
+        id: preflight
+        shell: bash
+        env:
+          FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          IMAP_USER: ${{ secrets.IMAP_USER }}
+          IMAP_PASS: ${{ secrets.IMAP_PASS }}
+        run: |
+          if [[ -n "$FIREBASE_DATABASE_URL" && -n "$FIREBASE_SERVICE_ACCOUNT_JSON" && -n "$IMAP_USER" && -n "$IMAP_PASS" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Add the required Agoda worker Actions secrets to enable mailbox processing."
+          fi
+
+      - name: Check out repository
+        if: steps.preflight.outputs.ready == 'true'
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        if: steps.preflight.outputs.ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: agoda-worker/package-lock.json
+
+      - name: Install worker dependencies
+        if: steps.preflight.outputs.ready == 'true'
+        run: npm ci
+        working-directory: agoda-worker
+
+      - name: Create temporary Firebase credential file
+        if: steps.preflight.outputs.ready == 'true'
+        shell: bash
+        working-directory: agoda-worker
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > serviceAccount.json
+          node -e "JSON.parse(require('node:fs').readFileSync('serviceAccount.json', 'utf8'))"
+
+      - name: Process Agoda booking emails once
+        if: steps.preflight.outputs.ready == 'true'
+        run: node worker.js --once
+        working-directory: agoda-worker
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ./serviceAccount.json
+          FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
+          IMAP_HOST: imap.gmail.com
+          IMAP_USER: ${{ secrets.IMAP_USER }}
+          IMAP_PASS: ${{ secrets.IMAP_PASS }}
+          IMAP_MAILBOX: INBOX
+          LOOKBACK_DAYS: '7'
+          POLL_SECONDS: '120'
+          REQUIRE_DKIM: 'true'
+
+      - name: Remove temporary credential file
+        if: always()
+        shell: bash
+        run: rm -f agoda-worker/serviceAccount.json

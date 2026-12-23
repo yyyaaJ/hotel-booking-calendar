@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { classifyAgodaSubject, parseAgodaEmail } from './parser.js';
+import { applyEvent, calcTotal, overlaps } from './booking.js';
+
+const body = `Booking ID: 123456789
+Customer First Name: Somchai
+Customer Last Name: Jaidee
+Check-in
+24-Dec-2026
+Check-out: December 26, 2026
+Room Type: Deluxe Pool View
+No. of Adults: 2
+Total Price: THB 2,800.00
+Cancellation Policy: free`;
+const ev = (over = {}) => ({ ...parseAgodaEmail({ subject: 'Booking Confirmation', text: body }),
+  eventAt: 1000, contentHash: 'a', ...over });
+
+test('parser', () => {
+  const e = ev();
+  assert.deepEqual([e.action, e.type, e.checkin, e.checkout, e.total, e.name],
+    ['new', 'Deluxe Pool View', '2026-12-24', '2026-12-26', 2800, 'Somchai Jaidee']);
+});
+
+test('only booking confirmation, amendment, and cancellation subjects are supported', () => {
+  assert.equal(classifyAgodaSubject('Booking Confirmation'), 'new');
+  assert.equal(classifyAgodaSubject('Amended Booking Confirmation'), 'modify');
+  assert.equal(classifyAgodaSubject('Booking ID 987654321 - CANCELLED'), 'cancel');
+  assert.equal(classifyAgodaSubject('Commercial Invoice from Agoda'), null);
+});
+
+test('Agoda bilingual amended confirmation table', () => {
+  const text = `Booking ID 987654321
+Customer First Name ชื่อลูกค้า Sample Customer Last Name นามสกุลลูกค้า Guest
+Country of Residence Thailand Check-in เช็คอิน 26-Dec-2026 (26-12-2026) Check-out เช็คเอาท์ 27-Dec-2026 (27-12-2026)
+Room Type
+ประเภทห้อง No. of Rooms
+จำนวนห้องพัก Occupancy
+ผู้เข้าพัก No. of Extra Bed
+จำนวนเตียงเสริม : Superior Room Twin 1 2 Adults 0`;
+  const result = parseAgodaEmail({ subject: 'แก้ไขการจอง - Booking ID 987654321', text });
+  assert.deepEqual([result.action, result.type, result.checkin, result.checkout, result.roomCount, result.name],
+    ['modify', 'Superior Room Twin', '2026-12-26', '2026-12-27', 1, 'Sample Guest']);
+});
+
+test('เช็คเอาท์ชนเช็คอินไม่ถือว่าทับ', () => {
+  assert.equal(overlaps({ checkin: '2026-01-01', checkout: '2026-01-02' }, { checkin: '2026-01-02', checkout: '2026-01-03' }), false);
+});
+
+test('ราคา: พฤ + ศ', () => assert.equal(calcTotal('Deluxe Pool View', '2026-12-24', '2026-12-26'), 2600));
+
+test('อีเมลซ้ำไม่สร้างรายการใหม่ / ห้องเต็ม = pending_review', () => {
+  const a = applyEvent(null, ev());
+  const b = applyEvent(a.bookings, ev());
+  assert.equal(b.result.outcome, 'ignored_duplicate');
+  assert.equal(Object.keys(b.bookings).length, 1);
+  const c = applyEvent(b.bookings, ev({ externalBookingId: '999999' }));
+  assert.equal(c.result.outcome, 'pending_review');
+  assert.equal(c.bookings.agoda_999999.room, '');
+});
+
+test('modify / cancel / อีเมลเก่ามาช้า', () => {
+  const a = applyEvent(null, ev());
+  const m = applyEvent(a.bookings, ev({ action: 'modify', checkout: '2026-12-27', eventAt: 2000 }));
+  assert.equal(m.bookings.agoda_123456789.status, 'modified');
+  assert.equal(m.bookings.agoda_123456789.room, '102');
+  const stale = applyEvent(m.bookings, ev({ action: 'modify', eventAt: 1500 }));
+  assert.equal(stale.result.outcome, 'ignored_stale');
+  const x = applyEvent(m.bookings, ev({ action: 'cancel', eventAt: 3000 }));
+  assert.equal(x.bookings.agoda_123456789.status, 'cancelled');
+});
+
+test('ยกเลิกมาก่อน แล้วใบจองตามมา', () => {
+  const x = applyEvent(null, ev({ action: 'cancel', eventAt: 3000 }));
+  assert.equal(applyEvent(x.bookings, ev()).result.outcome, 'ignored_already_cancelled');
+});
+
+test('หลายห้อง', () => {
+  const r = applyEvent(null, ev({ type: 'Deluxe Room', roomCount: 2 }));
+  assert.deepEqual(Object.values(r.bookings).map((b) => b.room), ['404', '405']);
+});

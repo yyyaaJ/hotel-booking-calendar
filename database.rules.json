@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "bookings": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "holidays": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "agoda_index": {
+      ".read": false,
+      ".write": false
+    },
+    "email_logs": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

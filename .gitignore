@@ -1,0 +1,13 @@
+# Local credentials and private mail samples
+*.env
+.env
+**/.env
+serviceAccount.json
+**/serviceAccount.json
+*.pem
+*.eml
+**/*.eml
+**/App_pass*
+**/app_pass*
+node_modules/
+**/node_modules/
