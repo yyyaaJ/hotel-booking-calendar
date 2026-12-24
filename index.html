@@ -750,7 +750,7 @@
   <div class="month-label" id="monthLabel">— / —</div>
   <div class="search-wrap">
     <span class="search-icon">🔍</span>
-    <input type="text" id="searchInput" placeholder="ค้นหาชื่อ / เบอร์ / เลขห้อง / หมายเหตุ" oninput="onSearch(this.value)">
+    <input type="text" id="searchInput" placeholder="ค้นหาชื่อ / เบอร์ / เลขห้อง / Agoda Booking ID / หมายเหตุ" oninput="onSearch(this.value)">
   </div>
   <button class="add-btn" onclick="openAddModal()">+ จอง</button>
   <button class="nav-btn" onclick="openExportModal()" title="Export Excel (รวม Agoda แยกด้านล่าง)" style="font-size:13px;font-weight:600;color:var(--green)">📊 Excel</button>
@@ -1799,9 +1799,11 @@ function runSearch(q) {
   if (!q) { closeSearchPanel(); return; }
 
   const results = Object.entries(bookings).filter(([id, b]) => {
+    const agodaBookingId = getAgodaBookingId(b, id).toLowerCase();
     return (b.name||'').toLowerCase().includes(q)
-      || (b.phone||'').includes(q)
-      || (b.room||'').includes(q)
+      || String(b.phone || '').toLowerCase().includes(q)
+      || String(b.room || '').toLowerCase().includes(q)
+      || agodaBookingId.includes(q)
       || (b.note||'').toLowerCase().includes(q);
   });
 
