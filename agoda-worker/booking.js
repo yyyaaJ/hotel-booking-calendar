@@ -51,8 +51,13 @@ export function applyEvent(current, event, { holidays = {}, closed = {}, now = D
   const { action, externalBookingId, eventAt } = event;
   const ext = String(externalBookingId ?? '').trim();
   if (!ext) throw new Error('Agoda booking ID is required');
-  const mine = Object.keys(bookings).filter((id) =>
-    String(bookings[id].externalBookingId ?? '').trim() === String(ext ?? '').trim()).sort();
+  const externalMatches = Object.keys(bookings).filter((id) =>
+    String(bookings[id].externalBookingId ?? '').trim() === ext).sort();
+  // Older manually-entered Agoda reservations sometimes stored the Agoda ID in the phone field.
+  // Use only an exact full digit match, and only as a fallback when no explicit ID match exists.
+  const legacyPhoneMatches = externalMatches.length ? [] : Object.keys(bookings).filter((id) =>
+    String(bookings[id].phone ?? '').replace(/\D/g, '') === ext).sort();
+  const mine = externalMatches.length ? externalMatches : legacyPhoneMatches;
   const bookingId = mine[0] ?? `agoda_${ext}`; // ID คงที่ = อีเมลซ้ำไม่มีทางสร้างรายการใหม่
   const done = (outcome, changed = true) => ({
     bookings: changed ? bookings : current,
@@ -60,13 +65,29 @@ export function applyEvent(current, event, { holidays = {}, closed = {}, now = D
   });
   const stamp = (b) => ({ version: (b.version ?? 0) + 1, updatedAt: now, lastEmailAt: eventAt });
 
+  // Promote a legacy phone-field match to the dedicated Agoda ID so future edits/cancellations
+  // keep matching even after the worker replaces that placeholder with the real guest phone.
+  if (legacyPhoneMatches.length) {
+    for (const id of legacyPhoneMatches) {
+      Object.assign(bookings[id], stamp(bookings[id]), {
+        externalBookingId: ext,
+        phone: event.phone || '',
+        source: 'agoda_email',
+        isAgoda: true,
+        priceMode: 'agoda',
+        color: AGODA_COLOR,
+        lastContentHash: event.contentHash,
+      });
+    }
+  }
+
   if (mine.length) {
     const all = mine.map((id) => bookings[id]);
-    if (all.every((b) => b.status === 'cancelled')) return done('ignored_already_cancelled', false);
-    if (action === 'new') return done('ignored_duplicate', false); // ห้ามเขียนทับของที่มีแล้ว
-    if (all.some((b) => eventAt < (b.lastEmailAt ?? 0))) return done('ignored_stale', false);
+    if (all.every((b) => b.status === 'cancelled')) return done('ignored_already_cancelled', legacyPhoneMatches.length > 0);
+    if (action === 'new') return done('ignored_duplicate', legacyPhoneMatches.length > 0); // ห้ามเขียนทับของที่มีแล้ว
+    if (all.some((b) => eventAt < (b.lastEmailAt ?? 0))) return done('ignored_stale', legacyPhoneMatches.length > 0);
     if (all.some((b) => eventAt === b.lastEmailAt && event.contentHash === b.lastContentHash)) {
-      return done('ignored_duplicate', false);
+      return done('ignored_duplicate', legacyPhoneMatches.length > 0);
     }
   }
 
