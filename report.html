@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>รายงานประจำเดือน · Z2 chic</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="wrap row">
+  <div class="brand"><b>Z2</b> chic</div><div class="divider"></div>
+  <strong>รายงานประจำเดือน</strong><small id="environment"></small>
+  <a class="push" id="calendar" href="index.html">← ปฏิทิน</a>
+  <button id="logout" hidden>ออกจากระบบ</button>
+</div></header>
+<div class="wrap" id="gate" role="status">กำลังตรวจสอบสิทธิ์เจ้าของ…</div>
+<main class="wrap" hidden>
+  <div class="row toolbar"><div><small>สรุปยอดขายและการเงิน · THB</small><h1 id="title"></h1></div>
+    <div class="row controls"><button id="prev" aria-label="เดือนก่อน">‹</button>
+      <input id="month" type="month" aria-label="เลือกเดือน" min="2000-01" max="2099-12">
+      <button id="next" aria-label="เดือนถัดไป">›</button></div>
+    <button data-open="agoda" id="editAgoda">แก้ไขยอด Agoda</button>
+    <button data-open="expense" class="primary">＋ เพิ่มค่าใช้จ่าย</button>
+    <button id="csv">ดาวน์โหลด CSV</button>
+    <button id="closeMonth" data-open="closing">ปิดเดือน</button>
+  </div>
+  <div id="history" class="row" hidden>
+    <label>ประวัติรายงาน <select id="version"></select></label>
+    <button class="push" id="revise">แก้ไขรายงานที่ปิดแล้ว</button>
+    <button class="push" id="exitRevision">กลับไปดูฉบับที่ปิดแล้ว</button>
+  </div>
+  <p>ยังไม่เปิดใช้บริการปิดเดือน · สามารถบันทึกข้อมูลและดาวน์โหลด CSV ได้</p>
+  <div id="notice"></div>
+  <section id="cards"></section>
+  <section class="charts">
+    <article><div class="row"><h2>อัตราเข้าพักรายวัน</h2><strong class="push" id="sold"></strong></div>
+      <div id="graph"></div><div class="row foot"><span id="dayInfo" aria-live="polite"></span><span class="push">วันที่</span></div>
+    </article>
+    <article><h2>รายได้ห้องพักตามช่องทาง</h2><div id="mix"></div>
+      <button class="text" data-open="agoda" id="agodaAction"></button></article>
+  </section>
+  <nav><a href="#demand">อันดับยอดขาย</a><a href="#compare">เปรียบเทียบ</a><a href="#costs">ค่าใช้จ่าย</a><a href="#checks" id="checkLink">ตรวจสอบ</a><a href="#future">การจองล่วงหน้า</a></nav>
+  <article id="demand">
+    <div class="row"><h2>อันดับยอดขายห้องพัก</h2>
+      <select class="push" id="rankMetric" aria-label="จัดอันดับตาม">
+        <option value="sold">จำนวนคืนที่ขาย</option><option value="occupancy">อัตราเข้าพัก (%)</option>
+      </select>
+    </div>
+    <p id="rankNote"></p>
+    <div id="rankTabs"></div>
+    <div id="rankSummary" aria-live="polite"></div>
+    <div class="scroll" id="rankTable"></div>
+  </article>
+  <article id="compare"><h2>เปรียบเทียบผลประกอบการ</h2><div class="scroll" id="comparison"></div></article>
+  <article id="costs"><div class="row"><h2>ค่าใช้จ่าย</h2><button class="push" data-open="expense">＋ เพิ่มรายการ</button></div>
+    <p id="costTotal"></p><div class="scroll" id="ledger"></div></article>
+  <article id="checks"><div class="row"><h2 id="checkTitle"></h2><button class="push" id="toggleRows">ดูการจองทั้งหมด</button></div>
+    <p>ข้อมูลเสริมมีผลเฉพาะรายงาน หากห้องหรือวันเข้าพักผิด ให้แก้ไขที่ปฏิทิน</p>
+    <div id="issues" class="scroll"></div></article>
+  <article id="future"><div class="row"><h2>การจองล่วงหน้า</h2><div class="push row" id="ranges"></div></div>
+    <p id="period"></p><div id="arrivals" class="scroll"></div></article>
+  <footer>เวลาไทย · วันที่เช็กเอาต์ไม่นับเป็นคืนพัก · ไม่คิด VAT</footer>
+</main>
+<dialog id="closing"><form>
+  <h2 id="closingTitle"></h2>
+  <div id="review"></div>
+  <p>ระบบจะเก็บรายงานฉบับนี้ไว้ หากต้องแก้ไขภายหลัง สามารถบันทึกเป็นฉบับใหม่และดูฉบับเดิมได้</p>
+  <label><input type="checkbox" name="agodaConfirmed" required>ตรวจสอบยอดรับกับ Agoda แล้ว ยอดตรงกัน</label>
+  <label><input type="checkbox" name="bankConfirmed" required>ตรวจสอบยอดกับรายการธนาคารแล้ว ยอดตรงกัน</label>
+</form></dialog>
+<dialog id="expense"><form>
+  <h2 id="expenseTitle">เพิ่มค่าใช้จ่าย</h2>
+  <label>วันที่<input name="date" type="date" required></label>
+  <label>หมวดหมู่<input name="category" placeholder="เช่น ค่าซักรีด" maxlength="100" required pattern=".*\S.*"></label>
+  <label>ประเภท<select name="type"><option value="variable">ผันแปร</option><option value="fixed">คงที่</option></select></label>
+  <label>จำนวนเงินรวม (บาท)<input name="amount" type="number" step=".01" min="0" required></label>
+  <label>หมายเหตุ<input name="note" maxlength="300"></label>
+</form></dialog>
+<dialog id="agoda"><form>
+  <h2>ยอดรับจริงจาก Agoda</h2><p id="agodaMonth"></p>
+  <label>รายรับทั้งเดือน (บาท)<input name="amount" type="number" step=".01" min="0" placeholder="ยังไม่ได้กรอก"></label>
+  <p>ยอดนี้รวมทุกห้อง ระบบจะไม่หักค่าคอมมิชชันอีกครั้ง กรอก 0 หากไม่มีรายรับ หรือเว้นว่างเพื่อล้างยอด</p>
+</form></dialog>
+<dialog id="details"><form>
+  <h2>ข้อมูลเสริมสำหรับรายงาน</h2><p id="detailId"></p>
+  <label>วันที่จอง<input name="date" type="date" min="1970-01-02"></label>
+  <label>สถานะ<select name="status"><option value="">ยังไม่ระบุ</option><option value="confirmed">ยืนยันแล้ว</option><option value="cancelled">ยกเลิก</option><option value="no_show">ไม่มาเข้าพัก</option></select></label>
+  <label>ช่องทาง<input name="channel" maxlength="80" placeholder="เช่น จองตรง"></label>
+  <label>วิธีชำระค่าห้อง<input name="paymentMethod" maxlength="80" placeholder="เช่น เงินสด หรือ โอน"></label>
+  <label>ค่าคอมมิชชันทั้งการจอง (บาท)<input name="commission" type="number" min="0" step=".01"></label>
+  <label>รายรับจากการยกเลิกหรือไม่มาเข้าพัก (บาท)<input name="fee" type="number" min="0" step=".01"></label>
+</form></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="dashboard.js"></script>
+</body></html>

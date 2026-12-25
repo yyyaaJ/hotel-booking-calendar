@@ -753,6 +753,7 @@
     <input type="text" id="searchInput" placeholder="ค้นหาชื่อ / เบอร์ / เลขห้อง / Agoda Booking ID / หมายเหตุ" oninput="onSearch(this.value)">
   </div>
   <button class="add-btn" onclick="openAddModal()">+ จอง</button>
+  <a class="nav-btn" id="reportLink" href="report.html" style="display:none;font-size:13px;text-decoration:none">รายงาน</a>
   <button class="nav-btn" onclick="openExportModal()" title="Export Excel (รวม Agoda แยกด้านล่าง)" style="font-size:13px;font-weight:600;color:var(--green)">📊 Excel</button>
   <button class="nav-btn" onclick="openHolidayModal()" title="จัดการวันหยุดนักขัตฤกษ์" style="font-size:13px;font-weight:600;color:var(--red)">📅 วันหยุด</button>
   <button class="nav-btn" onclick="openConfig()" title="ตั้งค่า Firebase" style="font-size:16px">⚙️</button>
@@ -1059,6 +1060,7 @@ let editingId = null;
 let selectedColor = BOOKING_COLORS[0];
 let unsubscribe = null;
 let unsubHolidays = null;
+let unsubReportAccess = null;
 let isSaving = false;
 
 // ──────────────────────────────────────────────
@@ -1114,6 +1116,10 @@ function initFirebase(cfg) {
     onAuthStateChanged(auth, (user) => {
       currentUser = user;
       const signedIn = Boolean(user);
+      if (unsubReportAccess) unsubReportAccess();
+      unsubReportAccess = null;
+      const reportLink = document.getElementById('reportLink');
+      reportLink.style.display = 'none';
       document.getElementById('configScreen').style.display = signedIn ? 'none' : 'flex';
       document.getElementById('authPanel').style.display = signedIn ? 'none' : 'block';
       document.getElementById('signOutButton').style.display = signedIn ? '' : 'none';
@@ -1121,6 +1127,12 @@ function initFirebase(cfg) {
       if (signedIn) {
         subscribeBookings();
         subscribeHolidays();
+        // A successful owner-only read works even when no VAT rate is stored.
+        unsubReportAccess = onValue(ref(db, 'settings/vatRate'), () => {
+          if (currentUser?.uid === user.uid) reportLink.style.display = '';
+        }, () => {
+          if (currentUser?.uid === user.uid) reportLink.style.display = 'none';
+        });
       } else {
         if (unsubscribe) unsubscribe();
         if (unsubHolidays) unsubHolidays();
