@@ -1800,18 +1800,29 @@ window.saveBooking = function() {
   const saveBtn = document.getElementById('btnSave');
   if (saveBtn) saveBtn.disabled = true;
   const done = () => { isSaving = false; if (saveBtn) saveBtn.disabled = false; };
+  // Existing-booking writes use the same Firebase key, so a retry cannot create a duplicate.
+  // If the network never acknowledges an edit, release the button and tell staff to verify first.
+  const editSaveWatchdog = editingId ? setTimeout(() => {
+    if (!isSaving) return;
+    done();
+    showToast('Firebase ยังไม่ยืนยันการแก้ไข ตรวจสอบการเชื่อมต่อและรายการจองก่อนลองบันทึกอีกครั้ง');
+  }, 20000) : null;
+  const finishSave = () => {
+    if (editSaveWatchdog) clearTimeout(editSaveWatchdog);
+    done();
+  };
 
   if (editingId) {
     set(ref(db, 'bookings/' + editingId), data)
       .then(() => { showToast('✅ อัพเดตการจองแล้ว'); closeModal(); })
       .catch(e => showToast('❌ ' + e.message))
-      .finally(done);
+      .finally(finishSave);
   } else {
     data.createdAt = Date.now();
     push(ref(db, 'bookings'), data)
       .then(() => { showToast('✅ บันทึกการจองแล้ว'); closeModal(); })
       .catch(e => showToast('❌ ' + e.message))
-      .finally(done);
+      .finally(finishSave);
   }
 };
 
