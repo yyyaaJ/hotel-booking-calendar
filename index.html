@@ -755,6 +755,7 @@
   <button class="add-btn" onclick="openAddModal()">+ จอง</button>
   <a class="nav-btn" id="reportLink" href="report.html" style="display:none;font-size:13px;text-decoration:none">รายงาน</a>
   <button class="nav-btn" onclick="openExportModal()" title="Export Excel (รวม Agoda แยกด้านล่าง)" style="font-size:13px;font-weight:600;color:var(--green)">📊 Excel</button>
+  <button class="nav-btn" id="gmailCheck" onclick="checkAgoda()" title="Check the Agoda Gmail inbox now" style="font-size:13px;color:#ff9840">↻ Agoda Gmail</button>
   <button class="nav-btn" onclick="openHolidayModal()" title="จัดการวันหยุดนักขัตฤกษ์" style="font-size:13px;font-weight:600;color:var(--red)">📅 วันหยุด</button>
   <button class="nav-btn" onclick="openConfig()" title="ตั้งค่า Firebase" style="font-size:16px">⚙️</button>
   <button class="nav-btn" id="signOutButton" onclick="signOutUser()" style="display:none">ออกจากระบบ</button>
@@ -964,6 +965,8 @@ import {
   getDatabase, ref, set, remove, onValue, push
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
+const AGODA_REFRESH_ENDPOINT = 'https://agoda-refresh-737912860679.asia-southeast1.run.app/refresh';
+
 // ──────────────────────────────────────────────
 // ROOM DEFINITIONS
 // ──────────────────────────────────────────────
@@ -1164,6 +1167,29 @@ window.signIn = async function() {
 
 window.signOutUser = async function() {
   if (auth) await signOut(auth);
+};
+
+window.checkAgoda = async function() {
+  const button = document.getElementById('gmailCheck');
+  if (!db || !currentUser || button.disabled) return;
+  button.disabled = true;
+  button.textContent = 'กำลังตรวจ Gmail…';
+  try {
+    const token = await currentUser.getIdToken();
+    const response = await fetch(AGODA_REFRESH_ENDPOINT, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Gmail check failed');
+    showToast(result.completed ? 'ตรวจ Gmail และอัปเดตปฏิทินแล้ว' : 'เริ่มตรวจ Gmail แล้ว กรุณารอสักครู่');
+  } catch (error) {
+    console.error('Agoda Gmail refresh failed', error);
+    showToast('ตรวจ Gmail ไม่สำเร็จ กรุณาลองอีกครั้ง');
+  } finally {
+    button.disabled = false;
+    button.textContent = '↻ Agoda Gmail';
+  }
 };
 
 function subscribeBookings() {
