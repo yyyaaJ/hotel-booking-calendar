@@ -99,3 +99,22 @@ test('one-room inventory rejects overlap with numeric room values and invalid le
   assert.equal(uncertain.result.outcome, 'pending_review');
   assert.equal(uncertain.bookings.agoda_987654322.room, '');
 });
+
+
+test('bilingual King room table separates rooms, adults, children and ages', () => {
+  const text = body.replace('Room Type: Deluxe Pool View', `Room Type
+ประเภทห้อง No. of Rooms
+จำนวนห้องพัก Occupancy
+ผู้เข้าพัก Children’s age
+อายุเด็ก No. of Extra Bed
+จำนวนเตียงเสริม : Superior Room King 2 4 Adults, 2 Children 7,8 0`);
+  const event = parseAgodaEmail({subject:'Booking Confirmation',text});
+  assert.equal(event.roomCount,2);
+  assert.equal(event.guests,6);
+  const first = applyEvent({},ev(event));
+  const records = Object.values(first.bookings);
+  assert.deepEqual(records.map(b=>b.guests),[3,3]);
+  assert.equal(new Set(records.map(b=>b.room)).size,2);
+  assert.equal(Object.keys(applyEvent(first.bookings,ev(event)).bookings).length,2);
+  assert.throws(()=>parseAgodaEmail({subject:'Booking Confirmation',text:text.replace('2 4 Adults','4 Adults')}));
+});
