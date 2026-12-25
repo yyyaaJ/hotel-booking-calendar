@@ -114,7 +114,7 @@ export function applyEvent(current, event, { holidays = {}, closed = {}, now = D
     : calcTotal(event.type, event.checkin, event.checkout, holidays);
   let pending = false;
 
-  for (const id of ids) {
+  for (const [index, id] of ids.entries()) {
     const old = bookings[id];
     const room = findRoom(bookings, event.type, stay, { closed, ignoreIds: [id], preferred: old?.type === event.type ? old.room : '' });
 
@@ -131,7 +131,8 @@ export function applyEvent(current, event, { holidays = {}, closed = {}, now = D
       ...old,
       room, type: event.type, ...stay,
       name: event.name, phone: event.phone || old?.phone || '',
-      guests: event.guests, extrabed: event.extrabed ? 300 : 0, total, totalPrice: total,
+      guests: Math.floor(event.guests / ids.length) + Number(index < event.guests % ids.length),
+      extrabed: event.extrabed ? 300 : 0, total, totalPrice: total,
       priceMode: 'agoda', color: AGODA_COLOR, isAgoda: true,
       source: 'agoda_email', externalBookingId: ext,
       status: !room ? 'pending_review' : action === 'modify' ? 'modified' : 'confirmed',
@@ -148,3 +149,4 @@ export function applyEvent(current, event, { holidays = {}, closed = {}, now = D
       bookingId, ids: [...new Set([...ids, ...mine])] },
   };
 }
+
