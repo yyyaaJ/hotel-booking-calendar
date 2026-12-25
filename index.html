@@ -1717,7 +1717,7 @@ function renderColorSwatches() {
 // ──────────────────────────────────────────────
 // SAVE / DELETE
 // ──────────────────────────────────────────────
-window.saveBooking = function() {
+window.saveBooking = async function() {
   if (!db) { showToast('❌ ยังไม่ได้เชื่อมต่อ Firebase'); return; }
   if (isSaving) return;   // กันกดซ้ำระหว่างกำลังบันทึก
 
@@ -1791,7 +1791,8 @@ window.saveBooking = function() {
       version: previousBooking.version || 0,
       lastEmailAt: previousBooking.lastEmailAt || 0,
       lastContentHash: previousBooking.lastContentHash || '',
-      status: previousBooking.status === 'pending_review' ? 'confirmed' : previousBooking.status,
+      // Older manual bookings linked by the Agoda worker may have no status.
+      status: previousBooking.status === 'pending_review' ? 'confirmed' : (previousBooking.status ?? 'confirmed'),
     } : (externalBookingId ? { externalBookingId } : {})) };
 
   const syncDot = document.getElementById('syncDot');
@@ -1818,25 +1819,24 @@ window.saveBooking = function() {
     done();
   };
 
-  if (editingId) {
-    set(ref(db, 'bookings/' + editingId), data)
-      .then(() => {
-        if (thisSaveAttempt !== saveAttempt) return;
-        showToast('✅ อัพเดตการจองแล้ว');
-        closeModal();
-      })
-      .catch(e => { if (thisSaveAttempt === saveAttempt) showToast('❌ ' + e.message); })
-      .finally(finishSave);
-  } else {
-    data.createdAt = Date.now();
-    push(ref(db, 'bookings'), data)
-      .then(() => {
-        if (thisSaveAttempt !== saveAttempt) return;
-        showToast('✅ บันทึกการจองแล้ว');
-        closeModal();
-      })
-      .catch(e => { if (thisSaveAttempt === saveAttempt) showToast('❌ ' + e.message); })
-      .finally(finishSave);
+  const isEdit = Boolean(editingId);
+  try {
+    if (isEdit) {
+      await set(ref(db, 'bookings/' + editingId), data);
+    } else {
+      data.createdAt = Date.now();
+      await push(ref(db, 'bookings'), data);
+    }
+    if (thisSaveAttempt !== saveAttempt) return;
+    showToast(isEdit ? '✅ อัพเดตการจองแล้ว' : '✅ บันทึกการจองแล้ว');
+    closeModal();
+  } catch (error) {
+    if (thisSaveAttempt === saveAttempt) {
+      syncDot.className = 'sync-dot';
+      showToast('❌ ' + error.message);
+    }
+  } finally {
+    finishSave();
   }
 };
 
