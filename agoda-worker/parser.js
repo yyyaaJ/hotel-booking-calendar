@@ -1,4 +1,4 @@
-import { LABELS, ROOM_TYPE_ALIASES, SUBJECT_PATTERNS } from './config.js';
+import { ROOMS, LABELS, ROOM_TYPE_ALIASES, SUBJECT_PATTERNS } from './config.js';
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ALL_LABELS = Object.values(LABELS).flat().map((l) => l.toLowerCase());
@@ -107,6 +107,14 @@ export function parseAgodaEmail({ subject = '', text = '' }) {
   const rawType = field(lines, LABELS.roomType);
   const type = roomTypeFromEmail(lines, rawType);
   const fullText = lines.join(' ');
+  // Agoda flattens bilingual columns into "Superior Room King 2 4 Adults, 2 Children 7,8 0".
+  const table = fullText.match(/(?:No\.\s*of Rooms|Number of Rooms|จำนวนห้องพัก)\s+.{0,70}?Occupancy\b(.{0,350})/i);
+  const row = table?.[1].match(/\s(\d+)\s+(\d+)\s*Adults?\b(?:\s*,?\s*(\d+)\s*Child(?:ren)?\b)?/i);
+  if (table && !row && !toInt(field(lines, LABELS.roomCount))) {
+    throw new Error('Cannot determine room count in Agoda occupancy table');
+  }
+  const roomCount = row ? Number(row[1]) : toInt(field(lines, LABELS.roomCount)) || 1;
+  if (!roomCount || roomCount > Object.values(ROOMS).flat().length) throw new Error('Invalid room count');
   const checkin = parseDate(field(lines, LABELS.checkin)) || dateAfterLabel(fullText, LABELS.checkin);
   const checkout = parseDate(field(lines, LABELS.checkout)) || dateAfterLabel(fullText, LABELS.checkout);
   if (!type) throw new Error(`ไม่รู้จักประเภทห้อง: "${rawType}"`);
@@ -128,8 +136,9 @@ export function parseAgodaEmail({ subject = '', text = '' }) {
     action, externalBookingId, type, checkin, checkout,
     name: fullName || `Agoda ${externalBookingId}`,
     phone: field(lines, LABELS.phone).replace(/[^\d+]/g, ''),
-    guests: toInt(field(lines, LABELS.adults)) + toInt(field(lines, LABELS.children)) || 2,
-    roomCount: toInt(field(lines, LABELS.roomCount)) || 1,
+    guests: row ? Number(row[2]) + Number(row[3] || 0) :
+      toInt(field(lines, LABELS.adults)) + toInt(field(lines, LABELS.children)) || 2,
+    roomCount,
     extrabed: toInt(field(lines, LABELS.extrabed)), // เก็บเป็น "จำนวนเตียง"
     total: amount ? Number(amount) : null,
   };
