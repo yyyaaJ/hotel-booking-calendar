@@ -28,14 +28,18 @@ function knownRoomType(text) {
 
 /** Agoda's bilingual amended-confirmation table can put the room value after several column headings. */
 function roomTypeFromEmail(lines, rawType) {
-  const direct = knownRoomType(rawType);
+  // Only the booked room column is authoritative. Never search the request notes.
+  const booked = value => value.split(/(?:special\s*requests?|guest\s*requests?|bed\s*preference|remarks?|requests?\s*:|คำขอพิเศษ|หมายเหตุ)/i, 1)[0];
+  const direct = knownRoomType(booked(rawType));
   if (direct) return direct;
 
-  const headingIndex = lines.findIndex((line) => /\broom\s*type\b|ประเภทห้อง/i.test(line));
-  if (headingIndex < 0) return '';
-
-  // Limit fallback matching to the room table so names elsewhere in the email cannot become a room type.
-  return knownRoomType(lines.slice(headingIndex, headingIndex + 12).join(' '));
+  const heading = lines.findIndex(line => /^(?:room\s*type\b|ประเภทห้อง)/i.test(line));
+  if (heading < 0) return '';
+  const table = booked(lines.slice(heading, heading + 12).join(' '));
+  const row = table.match(/\bOccupancy\b(.{0,350}?)\s+\d+\s+\d+\s*Adults?\b/i);
+  if (row) return knownRoomType(row[1]);
+  // Single-line labels without a colon or a second space.
+  return knownRoomType(booked(lines[heading]).replace(/^(?:room\s*type|ประเภทห้อง)\s*[:：]?\s*/i, ''));
 }
 
 /** Extract a date placed after an inline bilingual label, as in Agoda's amended confirmation emails. */
