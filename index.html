@@ -1862,6 +1862,7 @@ function runSearch(q) {
   if (!q) { closeSearchPanel(); return; }
 
   const results = Object.entries(bookings).filter(([id, b]) => {
+    if (b.status === 'cancelled') return false;
     const agodaBookingId = getAgodaBookingId(b, id).toLowerCase();
     return (b.name||'').toLowerCase().includes(q)
       || String(b.phone || '').toLowerCase().includes(q)

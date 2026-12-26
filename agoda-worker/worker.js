@@ -42,8 +42,13 @@ async function processEmail(db, source, context) {
   }
 
   const logRef = db.ref(`email_logs/${email.messageKey}`);
-  const previousStatus = (await logRef.get()).val()?.parseStatus;
-  if (previousStatus === 'ok' || previousStatus === 'ignored') return; // ข้ามรายการที่ทำแล้วหรือไม่ใช่อีเมลจอง
+  const previous = (await logRef.get()).val();
+  // Older versions logged a cancellation as a duplicate during phone-ID migration.
+  // Retry only the original authenticated message, with the same booking and payload.
+  const repairCancel = previous?.parseStatus === 'ok' && previous.action === 'cancel'
+    && previous.outcome === 'ignored_duplicate' && previous.contentHash === email.contentHash
+    && previous.receivedAt === email.eventAt && classifyAgodaSubject(email.subject) === 'cancel';
+  if (previous?.parseStatus === 'ignored' || (previous?.parseStatus === 'ok' && !repairCancel)) return;
 
   const log = {
     providerMessageId: email.providerMessageId,
@@ -68,14 +73,21 @@ async function processEmail(db, source, context) {
     return;
   }
   Object.assign(event, { eventAt: email.eventAt, contentHash: email.contentHash });
+  if (repairCancel && previous.externalBookingId !== event.externalBookingId) return;
 
   // transaction ที่ /bookings: เช็คว่าง + จอง เป็นขั้นตอนเดียว ถ้ามีคนเขียนแทรก จะคำนวณใหม่
   let result;
   const tx = await db.ref('bookings').transaction((current) => {
+    if (repairCancel && current) {
+      const matches = Object.values(current).filter(b => String(b.externalBookingId) === event.externalBookingId);
+      if (!matches.length || matches.some(b => b.lastEmailAt !== email.eventAt ||
+          b.lastContentHash !== email.contentHash)) return;
+    }
     const out = applyEvent(current, event, context);
     result = out.result;
     return out.bookings; // รอบแรกอาจเป็น null ห้าม return undefined (จะยกเลิก transaction)
   }, undefined, false);
+  if (!tx.committed && repairCancel) return;
   if (!tx.committed) throw new Error('transaction ไม่สำเร็จ');
 
   // ถ้าโปรแกรมล่มก่อนถึงตรงนี้ รอบหน้าทำซ้ำได้อย่างปลอดภัย

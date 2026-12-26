@@ -16,6 +16,25 @@ Cancellation Policy: free`;
 const ev = (over = {}) => ({ ...parseAgodaEmail({ subject: 'Booking Confirmation', text: body }),
   eventAt: 1000, contentHash: 'a', ...over });
 
+test('first email for a legacy phone ID applies cancellation or amendment exactly once', () => {
+  const old = { manual: { room: '502', phone: '123456789', checkin: '2026-12-24', checkout: '2026-12-26' } };
+  const cancel = ev({ action: 'cancel' });
+  const out = applyEvent(old, cancel);
+  assert.equal(out.result.outcome, 'cancelled');
+  assert.equal(out.bookings.manual.status, 'cancelled');
+  assert.equal(out.bookings.manual.version, 1);
+  assert.equal(applyEvent(out.bookings, cancel).result.outcome, 'ignored_already_cancelled');
+  const changed = applyEvent(old, ev({action: 'modify'}));
+  assert.equal(changed.bookings.manual.status, 'modified');
+  assert.equal(changed.bookings.manual.room, '102');
+  const linked = applyEvent(old, ev());
+  assert.equal(linked.bookings.manual.status, 'confirmed');
+  assert.equal(linked.bookings.manual.room, '502');
+  assert.equal(applyEvent(linked.bookings, ev({action: 'cancel', eventAt: 999})).result.outcome, 'ignored_stale');
+  const unrelated = { manual: { ...old.manual, externalBookingId: '999999999' } };
+  assert.deepEqual(applyEvent(unrelated, cancel).bookings.manual, unrelated.manual);
+});
+
 test('parser', () => {
   const e = ev();
   assert.deepEqual([e.action, e.type, e.checkin, e.checkout, e.total, e.name],
