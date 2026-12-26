@@ -137,3 +137,23 @@ test('bilingual King room table separates rooms, adults, children and ages', () 
   assert.equal(Object.keys(applyEvent(first.bookings,ev(event)).bookings).length,2);
   assert.throws(()=>parseAgodaEmail({subject:'Booking Confirmation',text:text.replace('2 4 Adults','4 Adults')}));
 });
+import { ROOMS } from './config.js';
+test('booked type wins over conflicting requests for new and amended bookings', () => {
+  for (const [bed, other, type] of [['King','Twin','Superior Room'],['Twin','King','Superior Room Twin']]) {
+    for (const subject of ['Booking Confirmation','Amended Booking Confirmation']) {
+      for (const room of ['Room Type: Superior Room '+bed,
+        'Room Type\nประเภทห้อง No. of Rooms\nจำนวนห้องพัก Occupancy\nจำนวนเตียงเสริม : Superior Room '+bed+' 1 2 Adults 0']) {
+        const text = body.replace(/Room Type:.*/, room+'\nSpecial Requests: Superior Room '+other);
+        const e = parseAgodaEmail({subject,text});
+        assert.equal(e.type,type);
+        const event = ev(e);
+        const result = applyEvent({},event);
+        assert.ok(ROOMS[type].includes(Object.values(result.bookings)[0].room));
+        const closed = Object.fromEntries(ROOMS[type].map(n=>[n,true]));
+        assert.equal(applyEvent({},event,{closed}).result.outcome,'pending_review');
+      }
+    }
+  }
+  assert.throws(()=>parseAgodaEmail({subject:'Booking Confirmation',
+    text:body.replace(/Room Type:.*/, 'Room Type: Unknown\nSpecial Requests: Superior Room Twin')}));
+});
